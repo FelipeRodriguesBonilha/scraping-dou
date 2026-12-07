@@ -25,16 +25,42 @@ def occurrence_dir(
     return download_dir(state, keyword, date_value).parent / "ocorrencias"
 
 
+def _word_pattern(word: str) -> str:
+    escaped = re.escape(word)
+    return escaped + r"(?:e?s)?" if len(word) >= 3 and word.isalpha() else escaped
+
+
 def _exact_phrase_pattern(keyword: str) -> re.Pattern[str] | None:
     words = [word for word in re.split(r"\s+", keyword.strip()) if word]
     if not words:
         return None
 
-    phrase = r"\s+".join(re.escape(word) for word in words)
+    phrase = r"\s+".join(_word_pattern(word) for word in words)
     first, last = words[0][0], words[-1][-1]
     prefix = r"(?<!\w)" if first.isalnum() or first == "_" else ""
     suffix = r"(?!\w)" if last.isalnum() or last == "_" else ""
     return re.compile(prefix + phrase + suffix, re.IGNORECASE)
+
+
+def pdf_page_texts(content: bytes) -> list[str]:
+    """Extract the text of every page, using pdfium (much faster than pypdf)."""
+    import pypdfium2 as pdfium
+
+    document = pdfium.PdfDocument(content)
+    try:
+        texts = []
+        for index in range(len(document)):
+            page = document[index]
+            textpage = page.get_textpage()
+            try:
+                text = textpage.get_text_range()
+            finally:
+                textpage.close()
+                page.close()
+            texts.append(text.replace("\x02", "-").replace("\r\n", "\n"))
+        return texts
+    finally:
+        document.close()
 
 
 def _page_contains_exact_phrase(text: str, pattern: re.Pattern[str] | None) -> bool:
@@ -66,17 +92,24 @@ def save_occurrence_pages(pdf_path: Path, keyword: str) -> list[Path]:
         return []
 
     try:
-        from pypdf import PdfReader
+        content = pdf_path.read_bytes()
+        try:
+            texts = pdf_page_texts(content)
+        except Exception:
+            from io import BytesIO
+            from pypdf import PdfReader
 
-        reader = PdfReader(str(pdf_path), strict=True)
-        matches: list[tuple[int, str]] = []
-        for page_number, page in enumerate(reader.pages, start=1):
-            try:
-                text = page.extract_text() or ""
-            except Exception:
-                continue
-            if _page_contains_exact_phrase(text, pattern):
-                matches.append((page_number, text))
+            texts = []
+            for page in PdfReader(BytesIO(content), strict=False).pages:
+                try:
+                    texts.append(page.extract_text() or "")
+                except Exception:
+                    texts.append("")
+        matches: list[tuple[int, str]] = [
+            (page_number, text)
+            for page_number, text in enumerate(texts, start=1)
+            if _page_contains_exact_phrase(text, pattern)
+        ]
     except Exception as error:
         print(
             f"[PDF] não foi possível identificar páginas de ocorrência em "
@@ -413,16 +446,21 @@ def read_occurrence_download(
 
     try:
         download.save_as(temporary_path)
-        from pypdf import PdfReader
+        try:
+            texts = pdf_page_texts(temporary_path.read_bytes())
+        except Exception:
+            from pypdf import PdfReader
 
-        reader = PdfReader(str(temporary_path), strict=True)
-        pages: list[tuple[int, str]] = []
-        for index, page in enumerate(reader.pages, start=1):
-            try:
-                text = page.extract_text() or ""
-            except Exception:
-                text = ""
-            pages.append(((page_number or 1) + index - 1, text))
+            texts = []
+            for page in PdfReader(str(temporary_path), strict=True).pages:
+                try:
+                    texts.append(page.extract_text() or "")
+                except Exception:
+                    texts.append("")
+        pages: list[tuple[int, str]] = [
+            ((page_number or 1) + index - 1, text)
+            for index, text in enumerate(texts, start=1)
+        ]
         if not pages:
             raise RuntimeError("PDF da página de ocorrência não possui páginas")
         return pages
@@ -540,6 +578,30 @@ def run_for_keywords(
     finally:
         context.close()
         browser.close()
+    if failed_keywords:
+        raise RuntimeError(
+            f"{len(failed_keywords)} busca(s) falharam: {', '.join(failed_keywords)}"
+        )
+
+
+def run_http_keywords(
+    state: str,
+    search: Callable,
+    *,
+    keywords: Iterable[str] | None = None,
+    date_value: date | datetime | str | None = None,
+) -> None:
+    normalized_date = normalize_date(date_value)
+    failed_keywords: list[str] = []
+    for keyword in config.KEYWORDS if keywords is None else keywords:
+        if not keyword or not keyword.strip():
+            continue
+        print(f"[{state.upper()}] pesquisando: {keyword}")
+        try:
+            search(keyword, normalized_date)
+        except Exception as error:
+            failed_keywords.append(keyword)
+            print(f"[{state.upper()}] falha na busca '{keyword}': {error}")
     if failed_keywords:
         raise RuntimeError(
             f"{len(failed_keywords)} busca(s) falharam: {', '.join(failed_keywords)}"

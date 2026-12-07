@@ -4,6 +4,7 @@ from __future__ import annotations
 from urllib.parse import urlencode
 
 from .common import DEFAULT_MAX_PAGES, normalize_date
+from .public_api import get_bytes, get_json
 from .public_pdf import save_matching_pdf
 
 
@@ -11,10 +12,9 @@ def _scalar(value):
     return value[0] if isinstance(value, list) and value else value
 
 
-def search_ionews(page, keyword: str, date_value: str, *, state: str, base_url: str) -> None:
+def search_ionews(keyword: str, date_value: str, *, state: str, base_url: str) -> None:
     date_value = normalize_date(date_value)
     base_url = base_url.rstrip("/")
-    request = page.context.request
     editions: dict[str, int | None] = {}
     seen: set[str] = set()
     processed = 0
@@ -24,10 +24,7 @@ def search_ionews(page, keyword: str, date_value: str, *, state: str, base_url: 
             f"{base_url}/busca/busca/buscar/query/{index}"
             f"/di:{date_value}/df:{date_value}/?{params}"
         )
-        response = request.get(url, timeout=60_000)
-        if not response.ok:
-            raise RuntimeError(f"busca indisponível (HTTP {response.status})")
-        result = response.json()
+        result = get_json(url)
         hit_block = result.get("hits")
         if (
             result.get("error")
@@ -86,13 +83,9 @@ def search_ionews(page, keyword: str, date_value: str, *, state: str, base_url: 
     saved = 0
     for issue_id, page_count in editions.items():
         # /<edition>/<page> is only one page. This route downloads the entire issue.
-        response = request.get(
-            f"{base_url}/portal/edicoes/download/{issue_id}", timeout=120_000
-        )
-        if not response.ok:
-            raise RuntimeError(f"edição {issue_id} indisponível (HTTP {response.status})")
+        data = get_bytes(f"{base_url}/portal/edicoes/download/{issue_id}")
         saved += len(save_matching_pdf(
-            response.body(),
+            data,
             state,
             [keyword],
             f"DOE-{state}-{date_value}-edicao-{issue_id}.pdf",

@@ -175,6 +175,7 @@ def scrape(playwright=None, *, keywords=None, date_value=None, headless=True) ->
     seen_urls = set()
     located_sections: set[tuple[str, str]] = set()
     editions = saved = 0
+    failures: list[str] = []
     for journal in journals:
         sections = _items(get_json(SEARCH_API + "v2/sections?" + urlencode({
                         "journalId": journal["id"], "date": day})), "seções")
@@ -185,39 +186,45 @@ def scrape(playwright=None, *, keywords=None, date_value=None, headless=True) ->
             located_sections.add(section_key)
             print(f"[SP] consultando {journal['name']} / {section['name']}")
             section_files = 0
-            for url, filename, optional in _edition_links(journal, section, day):
-                # API historically returns http URLs although HTTPS is supported.
-                if urlparse(url).hostname == urlparse(PDF_API).hostname:
-                    url = "https://" + url.split("://", 1)[-1]
-                if url in seen_urls:
+            try:
+                for url, filename, optional in _edition_links(journal, section, day):
+                    # API historically returns http URLs although HTTPS is supported.
+                    if urlparse(url).hostname == urlparse(PDF_API).hostname:
+                        url = "https://" + url.split("://", 1)[-1]
+                    if url in seen_urls:
+                        section_files += 1
+                        continue
+                    try:
+                        data = get_bytes(url)
+                    except HTTPError as error:
+                        if optional and error.code == 404:
+                            continue
+                        raise
+                    if not data.startswith(b"%PDF"):
+                        if optional and LEGACY_NOT_FOUND.search(data[:8_192]):
+                            continue
+                        raise RuntimeError(
+                            f"SP: {filename} não retornou um PDF válido"
+                        )
+                    seen_urls.add(url)
                     section_files += 1
-                    continue
-                try:
-                    data = get_bytes(url)
-                except HTTPError as error:
-                    if optional and error.code == 404:
-                        continue
-                    raise
-                if not data.startswith(b"%PDF"):
-                    if optional and LEGACY_NOT_FOUND.search(data[:8_192]):
-                        continue
+                    editions += 1
+                    saved += len(save_matching_pdf(data, STATE, selected,
+                                 f"SP-{day}-{filename}", day))
+                if not section_files:
                     raise RuntimeError(
-                        f"SP: {filename} não retornou um PDF válido"
+                        f"SP: nenhum PDF completo obtido para {section['name']}"
                     )
-                seen_urls.add(url)
-                section_files += 1
-                editions += 1
-                saved += len(save_matching_pdf(data, STATE, selected,
-                             f"SP-{day}-{filename}", day))
-            if not section_files:
-                raise RuntimeError(
-                    f"SP: nenhum PDF completo obtido para {section['name']}"
-                )
+            except Exception as error:
+                failures.append(f"{journal['name']} / {section['name']}: {error}")
+                print(f"[SP] falha em {journal['name']} / {section['name']}: {error}")
     missing_sections = matching_sections - located_sections
     if missing_sections:
         missing = ", ".join(" / ".join(section) for section in sorted(missing_sections))
-        raise RuntimeError(f"SP não localizou no catálogo: {missing}")
+        failures.append(f"não localizou no catálogo: {missing}")
     print(f"[SP] {editions} edição(ões) consultada(s); {saved} arquivo(s) com ocorrências")
+    if failures:
+        raise RuntimeError(f"SP: {len(failures)} falha(s): " + "; ".join(failures))
 
 
 if __name__ == "__main__":

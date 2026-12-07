@@ -98,21 +98,28 @@ def scrape(playwright=None, *, keywords=None, date_value=None, headless=True) ->
         raise RuntimeError("catálogo de cadernos de MG ausente")
     saved = 0
     seen = set()
+    failures = []
     for caderno in cadernos:
         identifier = caderno["id"]
         if identifier in seen:
             continue
         seen.add(identifier)
-        # No pagina parameter: obtain the entire caderno, not the displayed page.
-        document = _payload(get_json(API + "Caderno/ObterArquivoCadernoPorId?" +
-                                     urlencode({"id": identifier}), headers=headers))
-        if not document or not document.get("arquivoUnico"):
-            raise RuntimeError(f"MG: caderno {identifier} não disponibilizou arquivo completo")
-        data = _decode_pdf(document["arquivo"])
-        saved += len(save_matching_pdf(data, STATE, selected,
-                     f"MG-{day}-{identifier}.pdf", day,
-                     expected_pages=int(document["totalPaginas"])))
+        try:
+            # No pagina parameter: obtain the entire caderno, not the displayed page.
+            document = _payload(get_json(API + "Caderno/ObterArquivoCadernoPorId?" +
+                                         urlencode({"id": identifier}), headers=headers))
+            if not document or not document.get("arquivoUnico"):
+                raise RuntimeError("não disponibilizou arquivo completo")
+            data = _decode_pdf(document["arquivo"])
+            saved += len(save_matching_pdf(data, STATE, selected,
+                         f"MG-{day}-{identifier}.pdf", day,
+                         expected_pages=int(document["totalPaginas"])))
+        except Exception as error:
+            failures.append(f"caderno {identifier}: {error}")
+            print(f"[MG] falha no caderno {identifier}: {error}")
     print(f"[MG] {len(seen)} caderno(s) consultado(s); {saved} arquivo(s) com ocorrências")
+    if failures:
+        raise RuntimeError(f"{len(failures)} caderno(s) falharam: " + "; ".join(failures))
 
 
 if __name__ == "__main__":

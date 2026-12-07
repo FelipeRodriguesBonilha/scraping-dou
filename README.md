@@ -53,6 +53,21 @@ python main.py --headed
 O primeiro comando usa outra data; o segundo restringe a busca a uma palavra e
 duas UFs; o terceiro mostra o navegador.
 
+### Execução, prazos e correspondência
+
+Cada UF roda em um processo próprio, com até 3 em paralelo e prazo de 30 minutos
+por UF. Uma UF que trava é encerrada (com o navegador dela) e as demais seguem.
+Ajuste com `--workers`, `--timeout-minutes` ou as variáveis `DOU_WORKERS` e
+`DOU_STATE_TIMEOUT_MINUTES`. `--in-process` volta ao modo sequencial sem prazo.
+
+O texto dos PDFs é lido com `pypdfium2`, muito mais rápido que o `pypdf` (que
+fica como reserva para PDFs que o pdfium não abre). A busca aceita o plural: a
+palavra `vistoria` também encontra `vistorias`, e `ecv` encontra `ECVs`. Como o
+diário costuma escrever por extenso, `config.KEYWORDS` também inclui
+`empresa credenciada de vistoria`.
+
+BA, SE, ES, GO, MG e SP usam apenas HTTP e não abrem o Chromium.
+
 ## Cobertura
 
 | Modalidade | UFs |
@@ -163,6 +178,9 @@ Para publicar, use a configuração Docker incluída neste projeto. Ela mantém 
 porta do Python fora da internet, persiste os resultados e usa o Caddy para
 HTTPS. A autenticação Basic só protege a senha em trânsito quando a conexão
 externa usa HTTPS.
+
+O botão **Cancelar coleta** interrompe a execução em andamento. Uma coleta que
+passar de 180 minutos é encerrada sozinha (`DOU_JOB_TIMEOUT_MINUTES`).
 
 Enquanto a coleta estiver ativa, a página mostra o andamento, o tempo decorrido
 e o horário do último log; ela também atualiza a lista de arquivos da data

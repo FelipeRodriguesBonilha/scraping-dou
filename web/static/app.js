@@ -2,6 +2,7 @@ const form = document.querySelector("#search-form");
 const dateInput = document.querySelector("#date");
 const keywordsInput = document.querySelector("#keywords");
 const submitButton = document.querySelector("#submit-button");
+const cancelButton = document.querySelector("#cancel-button");
 const refreshButton = document.querySelector("#refresh-button");
 const message = document.querySelector("#form-message");
 const statusBadge = document.querySelector("#status-badge");
@@ -97,6 +98,7 @@ function statusLabel(status) {
   return {
     idle: "Aguardando",
     running: "Coletando",
+    cancelling: "Cancelando",
     finished: "Concluída",
     failed: "Falhou",
   }[status] || status;
@@ -126,9 +128,13 @@ function updateStatus(job) {
   const status = job.status || "idle";
   statusBadge.dataset.status = status;
   statusBadge.textContent = statusLabel(status);
-  submitButton.disabled = status === "running";
+  const active = status === "running" || status === "cancelling";
+  submitButton.disabled = active;
+  cancelButton.hidden = status !== "running";
 
-  if (status === "running") {
+  if (status === "cancelling") {
+    statusSummary.textContent = "Cancelando a coleta...";
+  } else if (status === "running") {
     const elapsed = elapsedSince(job.startedAt);
     const activity = formatActivity(job.lastActivityAt);
     const detail = activity
@@ -220,7 +226,7 @@ async function refreshStatus() {
   try {
     const job = await request("/api/status");
     updateStatus(job);
-    if (job.status === "running") {
+    if (job.status === "running" || job.status === "cancelling") {
       await refreshResults();
       if (!pollTimer) pollTimer = window.setInterval(refreshStatus, 1800);
     } else if (pollTimer) {
@@ -248,6 +254,15 @@ form.addEventListener("submit", async (event) => {
     updateStatus(job);
     setMessage("Coleta iniciada. O andamento será atualizado automaticamente.", true);
     await refreshResults();
+    if (!pollTimer) pollTimer = window.setInterval(refreshStatus, 1800);
+  } catch (error) {
+    setMessage(error.message);
+  }
+});
+
+cancelButton.addEventListener("click", async () => {
+  try {
+    updateStatus(await request("/api/cancel", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }));
     if (!pollTimer) pollTimer = window.setInterval(refreshStatus, 1800);
   } catch (error) {
     setMessage(error.message);

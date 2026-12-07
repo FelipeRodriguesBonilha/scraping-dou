@@ -6,7 +6,12 @@ from pathlib import Path
 
 from pypdf import PdfReader
 
-from scrapers.common import filter_occurrence_pages, save_download, save_occurrence_text
+from scrapers.common import (
+    filter_occurrence_pages,
+    pdf_page_texts,
+    save_download,
+    save_occurrence_text,
+)
 
 
 class _BytesDownload:
@@ -40,12 +45,15 @@ def _extract_pages(content: bytes) -> list[tuple[int, str]]:
         raise RuntimeError("o PDF retornado pelo portal está truncado")
 
     try:
-        pages = _read_pages(content, strict=True)
-    except Exception as strict_error:
+        pages = list(enumerate(pdf_page_texts(content), start=1))
+    except Exception:
         try:
-            pages = _read_pages(content, strict=False)
-        except Exception as error:
-            raise RuntimeError(f"PDF inválido: {error}") from strict_error
+            pages = _read_pages(content, strict=True)
+        except Exception as strict_error:
+            try:
+                pages = _read_pages(content, strict=False)
+            except Exception as error:
+                raise RuntimeError(f"PDF inválido: {error}") from strict_error
 
     if not pages:
         raise RuntimeError("o PDF não possui páginas")

@@ -8,6 +8,7 @@ from scrapers.common import (
     normalize_date,
     save_occurrence_text,
 )
+from scrapers.public_api import get_json
 
 
 def _scalar(value):
@@ -22,14 +23,10 @@ def _source_date(source: dict) -> str:
     return normalize_date("-".join(str(part or "") for part in parts))
 
 
-def _edition_catalog(request, base_url: str, date_value: str) -> dict[str, dict]:
-    response = request.get(
-        f"{base_url}/apifront/portal/edicoes/edicoes_from_data/{date_value}.json",
-        timeout=60_000,
+def _edition_catalog(base_url: str, date_value: str) -> dict[str, dict]:
+    payload = get_json(
+        f"{base_url}/apifront/portal/edicoes/edicoes_from_data/{date_value}.json"
     )
-    if not response.ok:
-        raise RuntimeError(f"catálogo de edições indisponível (HTTP {response.status})")
-    payload = response.json()
     if payload.get("erro") or not isinstance(payload.get("itens"), list):
         raise RuntimeError("resposta inválida do catálogo de edições")
 
@@ -65,7 +62,6 @@ def _reader_url(
 
 
 def search_public_reader(
-    page,
     keyword: str,
     date_value: str,
     *,
@@ -76,8 +72,7 @@ def search_public_reader(
 ) -> None:
     date_value = normalize_date(date_value)
     base_url = base_url.rstrip("/")
-    request = page.context.request
-    catalog = _edition_catalog(request, base_url, date_value)
+    catalog = _edition_catalog(base_url, date_value)
 
     editions: dict[str, dict] = {}
     seen_hits: set[str] = set()
@@ -89,10 +84,7 @@ def search_public_reader(
             f"{base_url}/busca/busca/buscar/query/{result_page}"
             f"/di:{date_value}/df:{date_value}/?{query}"
         )
-        response = request.get(url, timeout=60_000)
-        if not response.ok:
-            raise RuntimeError(f"busca pública indisponível (HTTP {response.status})")
-        payload = response.json()
+        payload = get_json(url)
         if payload.get("error") or payload.get("timed_out") or "hits" not in payload:
             raise RuntimeError("o portal não concluiu a busca pública")
 

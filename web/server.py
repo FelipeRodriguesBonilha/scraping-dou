@@ -34,6 +34,8 @@ AUTH_REALM = "Scraping DOU"
 BRAZIL_TIMEZONE = timezone(timedelta(hours=-3), name="BRT")
 RETENTION_DAYS_ENV = "DOU_RETENTION_DAYS"
 DEFAULT_RETENTION_DAYS = 15
+JOB_TIMEOUT_ENV = "DOU_JOB_TIMEOUT_MINUTES"
+DEFAULT_JOB_TIMEOUT_MINUTES = 180
 CLEANUP_HOUR = 3
 CLEANUP_MINUTE = 15
 MAINTENANCE_LOCK = threading.RLock()
@@ -44,6 +46,7 @@ if str(ROOT) not in sys.path:
 
 import config
 from cleanup_downloads import CleanupResult, cleanup_downloads
+from proc_tree import kill_tree, popen_new_group
 
 
 @dataclass(frozen=True)
@@ -115,6 +118,14 @@ def retention_days_from_environment() -> int:
     if not 1 <= retention_days <= 365:
         raise ValueError(f"{RETENTION_DAYS_ENV} deve ficar entre 1 e 365.")
     return retention_days
+
+
+def job_timeout_seconds() -> float:
+    try:
+        minutes = int(os.environ.get(JOB_TIMEOUT_ENV, DEFAULT_JOB_TIMEOUT_MINUTES))
+    except ValueError:
+        minutes = DEFAULT_JOB_TIMEOUT_MINUTES
+    return max(1, minutes) * 60
 
 
 def seconds_until_next_cleanup(now: datetime | None = None) -> float:
@@ -242,7 +253,7 @@ class ScrapeJob:
     def start(self, date_value: str, keywords: list[str]) -> dict[str, Any]:
         with MAINTENANCE_LOCK:
             with self._lock:
-                if self._state["status"] == "running":
+                if self._state["status"] in ("running", "cancelling"):
                     raise RuntimeError("Já existe uma coleta em andamento.")
 
                 self._state = {
@@ -266,6 +277,15 @@ class ScrapeJob:
                 self._thread.start()
                 return {**self._state, "logs": []}
 
+    def cancel(self) -> dict[str, Any]:
+        with self._lock:
+            process = self._process
+            if self._state["status"] != "running" or process is None:
+                raise RuntimeError("Não há coleta em andamento.")
+            self._state["status"] = "cancelling"
+        kill_tree(process)
+        return self.snapshot()
+
     def _run(self, date_value: str, keywords: list[str]) -> None:
         arguments = [
             sys.executable,
@@ -279,7 +299,7 @@ class ScrapeJob:
             environment = os.environ.copy()
             environment["PYTHONIOENCODING"] = "utf-8"
             environment["PYTHONUTF8"] = "1"
-            process = subprocess.Popen(
+            process = popen_new_group(
                 arguments,
                 cwd=ROOT,
                 stdin=subprocess.DEVNULL,
@@ -294,6 +314,16 @@ class ScrapeJob:
             with self._lock:
                 self._process = process
 
+            timed_out = threading.Event()
+
+            def _stop_on_timeout() -> None:
+                timed_out.set()
+                kill_tree(process)
+
+            watchdog = threading.Timer(job_timeout_seconds(), _stop_on_timeout)
+            watchdog.daemon = True
+            watchdog.start()
+
             if process.stdout is not None:
                 for line in process.stdout:
                     with self._lock:
@@ -303,7 +333,12 @@ class ScrapeJob:
                         )
 
             returncode = process.wait()
+            watchdog.cancel()
             with self._lock:
+                if timed_out.is_set():
+                    self._logs.append("[sistema] coleta interrompida: tempo máximo excedido.")
+                elif self._state["status"] == "cancelling":
+                    self._logs.append("[sistema] coleta cancelada pelo usuário.")
                 self._state["status"] = "finished"
                 self._state["returncode"] = returncode
                 self._state["endedAt"] = datetime.now().astimezone().isoformat(
@@ -341,7 +376,7 @@ def run_retention_cleanup(retention_days: int) -> CleanupResult:
         snapshot = JOB.snapshot()
         protected_dates = (
             (str(snapshot["date"]),)
-            if snapshot["status"] == "running" and snapshot["date"]
+            if snapshot["status"] in ("running", "cancelling") and snapshot["date"]
             else ()
         )
         result = cleanup_downloads(
@@ -435,7 +470,14 @@ class AppHandler(BaseHTTPRequestHandler):
         if not self._require_authentication():
             return
 
-        if urlsplit(self.path).path != "/api/scrape":
+        route = urlsplit(self.path).path
+        if route == "/api/cancel":
+            try:
+                self._send_json(200, JOB.cancel())
+            except RuntimeError as error:
+                self._send_json(409, {"error": str(error)})
+            return
+        if route != "/api/scrape":
             self._send_json(404, {"error": "Rota não encontrada."})
             return
 

@@ -7,6 +7,7 @@ KEYWORDS = [
     "vistoria de identificação veicular",
     "vistoria cautelar",
     "ecv",
+    "empresa credenciada de vistoria",
 ]
 
 
