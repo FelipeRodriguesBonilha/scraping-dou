@@ -98,7 +98,7 @@ def save_matching_pdf(
             filename,
             date_value=date_value,
             extract_occurrences=False,
-            deduplicate_identical=False,
+            deduplicate_identical=True,
         )
         save_occurrence_text(
             state,

@@ -103,7 +103,16 @@ def _editions(request, keyword: str, day: str) -> dict[str, str] | None:
 def _scan(request, keywords: list[str], day: str) -> None:
     # The indexed text search can omit newly published pages. An empty term
     # lists every page of the day's editions, including supplements.
-    editions = _editions(request, "", day) or {}
+    editions: dict[str, str] = {}
+    try:
+        editions = _editions(request, "", day) or {}
+    except RuntimeError as error:
+        # The portal now rejects an empty term (HTTP 500); common words list
+        # every page of the day's editions, including supplements.
+        if "HTTP 500" not in str(error):
+            raise
+        for term in ("de", "a", "o"):
+            editions.update(_editions(request, term, day) or {})
     print(f"[{STATE}] {len(editions)} edição(ões) completa(s) encontrada(s) na data")
     saved = 0
     for url, filename in editions.items():

@@ -63,16 +63,23 @@ def _occurrence_metadata(result: dict) -> dict[str, str]:
 
 def _search_results(page: Page, keyword: str) -> list[dict]:
     print(f"[{STATE}] consultando portal para '{keyword}'...")
-    response = page.context.request.post(
-        SEARCH_API_URL,
-        form={"filter_texto": keyword},
-        headers={
-            "Accept": "application/json, text/javascript, */*; q=0.01",
-            "Referer": URL,
-            "X-Requested-With": "XMLHttpRequest",
-        },
-        timeout=SEARCH_TIMEOUT_MS,
-    )
+    for attempt in range(1, 4):
+        try:
+            response = page.context.request.post(
+                SEARCH_API_URL,
+                form={"filter_texto": keyword},
+                headers={
+                    "Accept": "application/json, text/javascript, */*; q=0.01",
+                    "Referer": URL,
+                    "X-Requested-With": "XMLHttpRequest",
+                },
+                timeout=SEARCH_TIMEOUT_MS,
+            )
+            break
+        except Exception as error:
+            if attempt == 3:
+                raise
+            print(f"[{STATE}] nova tentativa ({attempt}/2) para '{keyword}': {error}".splitlines()[0])
     if response.status != 200:
         raise RuntimeError(f"busca do PI indisponível (HTTP {response.status})")
 

@@ -27,6 +27,10 @@ def _edition_catalog(base_url: str, date_value: str) -> dict[str, dict]:
     payload = get_json(
         f"{base_url}/apifront/portal/edicoes/edicoes_from_data/{date_value}.json"
     )
+    if payload.get("erro") and payload.get("itens") == [] and "existe" in str(
+        payload.get("msg") or ""
+    ).lower():
+        return {}
     if payload.get("erro") or not isinstance(payload.get("itens"), list):
         raise RuntimeError("resposta inválida do catálogo de edições")
 
@@ -73,6 +77,9 @@ def search_public_reader(
     date_value = normalize_date(date_value)
     base_url = base_url.rstrip("/")
     catalog = _edition_catalog(base_url, date_value)
+    if not catalog:
+        print(f"[{state}] nenhuma edição publicada em {date_value}")
+        return
 
     editions: dict[str, dict] = {}
     seen_hits: set[str] = set()

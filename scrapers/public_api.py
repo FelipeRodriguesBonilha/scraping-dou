@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
+import ssl
 import time
 from http.client import IncompleteRead
 from urllib.error import HTTPError, URLError
@@ -9,6 +11,18 @@ from urllib.request import Request, urlopen
 
 
 MAX_ATTEMPTS = 4
+EXTRA_CERTS = Path(__file__).resolve().parents[1] / "certs"
+
+
+def _ssl_context() -> ssl.SSLContext:
+    """Default trust store plus intermediates that some portals forget to send."""
+    context = ssl.create_default_context()
+    for certificate in sorted(EXTRA_CERTS.glob("*.pem")):
+        context.load_verify_locations(cafile=str(certificate))
+    return context
+
+
+SSL_CONTEXT = _ssl_context()
 
 
 def _retryable(error: Exception) -> bool:
@@ -27,7 +41,7 @@ def get_bytes(url: str, *, headers: dict | None = None, data: bytes | None = Non
     })
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
-            with urlopen(request, timeout=90) as response:
+            with urlopen(request, timeout=90, context=SSL_CONTEXT) as response:
                 return response.read()
         except (HTTPError, URLError, TimeoutError, ConnectionError, IncompleteRead) as error:
             if attempt == MAX_ATTEMPTS or not _retryable(error):

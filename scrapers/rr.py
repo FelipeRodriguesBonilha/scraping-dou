@@ -15,7 +15,7 @@ from scrapers.common import (
 
 
 STATE = "RR"
-BASE_URL = "https://www.imprensaoficial.rr.gov.br/app/"
+BASE_URL = "https://www.imprensaoficial.rr.gov.br/"
 URL = f"{BASE_URL}_visualizar-mes/"
 DOWNLOAD_TIMEOUT_MS = 120_000
 
