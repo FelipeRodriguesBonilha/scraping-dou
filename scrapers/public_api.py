@@ -35,16 +35,28 @@ def _retry_delay(attempt: int) -> None:
     time.sleep(2 ** (attempt - 1))
 
 
-def get_bytes(url: str, *, headers: dict | None = None, data: bytes | None = None) -> bytes:
+def get_bytes(
+    url: str,
+    *,
+    headers: dict | None = None,
+    data: bytes | None = None,
+    timeout: float = 90,
+) -> bytes:
     request = Request(url, data=data, headers={
         "User-Agent": "Mozilla/5.0", **(headers or {}),
     })
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
-            with urlopen(request, timeout=90, context=SSL_CONTEXT) as response:
+            with urlopen(request, timeout=timeout, context=SSL_CONTEXT) as response:
                 return response.read()
         except (HTTPError, URLError, TimeoutError, ConnectionError, IncompleteRead) as error:
             if attempt == MAX_ATTEMPTS or not _retryable(error):
+                if isinstance(error, HTTPError):
+                    try:
+                        detail = error.read()[:200].decode("utf-8", "replace")
+                    except Exception:
+                        detail = ""
+                    error.msg = f"{error.msg} em {url[:200]} {detail}".strip()
                 raise
             if isinstance(error, HTTPError):
                 error.close()
@@ -52,9 +64,15 @@ def get_bytes(url: str, *, headers: dict | None = None, data: bytes | None = Non
     raise RuntimeError("falha inesperada na requisição")
 
 
-def get_json(url: str, *, headers: dict | None = None, data: bytes | None = None):
+def get_json(
+    url: str,
+    *,
+    headers: dict | None = None,
+    data: bytes | None = None,
+    timeout: float = 60,
+):
     for attempt in range(1, MAX_ATTEMPTS + 1):
-        content = get_bytes(url, headers=headers, data=data)
+        content = get_bytes(url, headers=headers, data=data, timeout=timeout)
         try:
             return json.loads(content)
         except (json.JSONDecodeError, UnicodeDecodeError):

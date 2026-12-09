@@ -19,32 +19,17 @@ API_URL = "https://diario.imprensaoficial.al.gov.br/apinova/api/editions"
 
 def _editions_for_date(date_value: str) -> list[dict]:
     selected = date.fromisoformat(date_value)
-    editions: list[dict] = []
-
-    for page_number in range(1, 10_001):
-        response = get_json(f"{API_URL}/published?page={page_number}")
-        if response.get("status") != "success" or not isinstance(
-            response.get("editions"), list
-        ):
-            raise RuntimeError("o catálogo de edições de AL retornou dados inválidos")
-
-        page_editions = response["editions"]
-        if not page_editions:
-            break
-
-        reached_older_date = False
-        for edition in page_editions:
-            publication_date = date.fromisoformat(edition["publication_date"][:10])
-            if publication_date == selected:
-                editions.append(edition)
-            elif publication_date < selected:
-                reached_older_date = True
-        if reached_older_date:
-            break
-    else:
-        raise RuntimeError("o catálogo de edições de AL excedeu o limite de páginas")
-
-    return editions
+    # The "?page=" catalog ignores the page number; the month listing is complete.
+    response = get_json(f"{API_URL}/published/{selected.year}/{selected.month}")
+    if response.get("status") != "success" or not isinstance(
+        response.get("editions"), list
+    ):
+        raise RuntimeError("o catálogo de edições de AL retornou dados inválidos")
+    return [
+        edition
+        for edition in response["editions"]
+        if date.fromisoformat(edition["publication_date"][:10]) == selected
+    ]
 
 
 def _remote_filename(url: str, edition_id: int) -> str:

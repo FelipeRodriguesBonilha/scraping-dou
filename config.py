@@ -2,12 +2,9 @@ from datetime import date, datetime
 
 
 KEYWORDS = [
-    "vistoria",
-    "vistoria veicular",
-    "vistoria de identificação veicular",
-    "vistoria cautelar",
     "ecv",
-    "empresa credenciada de vistoria",
+    "vistoria",
+    "empresa credenciada de vistoria veicular",
 ]
 
 

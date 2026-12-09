@@ -64,9 +64,12 @@ O texto dos PDFs é lido com `pypdfium2`, muito mais rápido que o `pypdf` (que
 fica como reserva para PDFs que o pdfium não abre). A busca aceita o plural: a
 palavra `vistoria` também encontra `vistorias`, e `ecv` encontra `ECVs`. Como o
 diário costuma escrever por extenso, `config.KEYWORDS` também inclui
-`empresa credenciada de vistoria`.
+`empresa credenciada de vistoria veicular`. As palavras padrão são `ecv`, `vistoria` e
+`empresa credenciada de vistoria veicular`.
 
-BA, SE, ES, GO, MG e SP usam apenas HTTP e não abrem o Chromium.
+BA, SE, ES, GO, PR, MG, SP, AL, PA e RS usam apenas HTTP e não abrem o Chromium.
+PA, RS e DF baixam a edição do dia direto, sem depender da busca dos portais, que
+não indexa as edições recentes ou fica fora do ar.
 
 ## Cobertura
 

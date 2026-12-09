@@ -47,7 +47,7 @@ def edition_urls(html: str, date_value: str) -> list[str]:
     parser.feed(html)
     urls = []
     for text, links in parser.rows:
-        if links and not matches_date(text, date_value):
+        if links and not matches_date(f"{text} {' '.join(links)}", date_value):
             raise RuntimeError("o portal retornou uma edição fora da data solicitada")
         urls.extend(urljoin(BASE_URL, link) for link in links)
     if not urls and not any(

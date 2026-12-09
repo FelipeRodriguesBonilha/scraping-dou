@@ -1,159 +1,83 @@
+"""DODF: the day's complete editions (including extras), listed by the daily index."""
 from __future__ import annotations
 
-import re
-from pathlib import Path
-from typing import Iterable
-from urllib.parse import parse_qs, unquote, urljoin, urlparse
+from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qs, urljoin, urlparse
 
-from .common import (
-    click_next,
-    paginate,
-    run_for_keywords,
-    save_download,
-    scrape_with_playwright,
-)
+import config
+from .common import matches_date, normalize_date
+from .public_pdf import save_matching_pdf
 
 
 STATE = "DF"
-SEARCH_URL = "https://dodf.df.gov.br/"
+BASE_URL = "https://dodf.df.gov.br/"
+BRASILIA = timezone(timedelta(hours=-3))
 
 
-class _ResponseDownload:
-    def __init__(self, content: bytes, filename: str) -> None:
-        self._content = content
-        self.suggested_filename = filename
-
-    def save_as(self, target: str | Path) -> None:
-        Path(target).write_bytes(self._content)
+def _day_url(day: str) -> str:
+    midnight = datetime.fromisoformat(day).replace(tzinfo=BRASILIA)
+    return f"{BASE_URL}dodf/jornal/diario?data={int(midnight.timestamp())}"
 
 
-def _issue_filename(response, pdf_url: str, issue_link) -> str:
-    disposition = response.headers.get("content-disposition", "")
-    match = re.search(
-        r"filename\*?=(?:UTF-8'')?[\"']?([^;\"']+)", disposition, re.IGNORECASE
-    )
-    if match:
-        filename = unquote(match.group(1)).strip()
-        if filename:
-            return filename
-
-    filename = parse_qs(urlparse(pdf_url).query).get("arquivo", [""])[0].strip()
-    if filename:
-        return filename
-
-    title = (issue_link.inner_text() or "").strip()
-    return f"{title}.pdf" if title else "DODF.pdf"
-
-
-def _download_issue(page, issue_link, keyword: str, date_value: str) -> bool:
+def _edition_links(page, day: str) -> list[str]:
+    page.goto(_day_url(day), wait_until="domcontentloaded")
+    links = page.locator("a[href*='/dodf/jornal/visualizar-pdf']")
     try:
-        href = issue_link.get_attribute("href")
-        if not href:
-            raise RuntimeError("link do PDF sem URL")
-        pdf_url = urljoin(page.url, href)
-
-        response = page.context.request.get(pdf_url, timeout=60_000)
-        content = response.body()
-        if response.status != 200 or not content.startswith(b"%PDF"):
-            raise RuntimeError(f"PDF do DODF indisponível (HTTP {response.status})")
-        save_download(
-            _ResponseDownload(content, _issue_filename(response, pdf_url, issue_link)),
-            STATE,
-            keyword,
-            date_value=date_value,
-        )
-        return True
-    except Exception as error:
-        print(f"[{STATE}] falha ao baixar edição para '{keyword}': {error}")
-        return False
-
-
-def _process_results(
-    page,
-    keyword: str,
-    date_value: str,
-    seen_issues: set[str],
-) -> int:
-    issue_links = page.locator(
-        "section.box-materia a[href*='/dodf/jornal/visualizar-pdf']"
-    )
-    total = issue_links.count()
-    saved = 0
-    for index in range(total):
-        issue_link = issue_links.nth(index)
-        href = issue_link.get_attribute("href") or ""
-        issue_key = urljoin(page.url, href) if href else f"{page.url}#issue-{index}"
-        if issue_key in seen_issues:
-            continue
-        if _download_issue(page, issue_link, keyword, date_value):
-            seen_issues.add(issue_key)
-            saved += 1
-    return saved
-
-
-def _go_to_next_page(page) -> bool:
-    next_link = page.get_by_role("link", name=re.compile(r"^(>|\u00bb|pr\u00f3xima)$", re.I))
-    return click_next(next_link)
-
-
-def search(page, keyword: str, date_value: str) -> None:
-    page.goto(SEARCH_URL, wait_until="domcontentloaded")
-
-    page.locator('input[name="termo"]:visible').fill(keyword)
-    page.locator("#btnFilter:visible").click()
-
-    advanced_search = page.locator("#formBuscaAcessoDiv")
-    advanced_search.locator('input[name="dtInicial"]').fill(date_value)
-    advanced_search.locator('input[name="dtFinal"]').fill(date_value)
-
-    advanced_search.locator('input[name="tpBusca"][value="exata"]').check(force=True)
-
-    with page.expect_navigation(wait_until="domcontentloaded"):
-        advanced_search.locator('button[form="formBuscaAcesso"]').click()
-
-    try:
-        page.wait_for_function(
-            """() => document.querySelector('section.box-materia')
-                || document.body.innerText.includes('NENHUM RESULTADO ENCONTRADO')""",
-            timeout=30_000,
-        )
+        links.first.wait_for(timeout=20_000)
     except Exception:
-        return
-    if not page.locator("section.box-materia").count():
-        return
-
-    seen_issues: set[str] = set()
-    paginate(
-        lambda _first_result: _process_results(
-            page, keyword, date_value, seen_issues
-        ),
-        lambda: _go_to_next_page(page),
-    )
+        return []
+    found: dict[str, None] = {}
+    for index in range(links.count()):
+        href = links.nth(index).get_attribute("href") or ""
+        url = urljoin(page.url, href)
+        if matches_date(parse_qs(urlparse(url).query).get("arquivo", [""])[0], day):
+            found[url] = None
+    return list(found)
 
 
-def scrape(
-    playwright=None,
-    keywords: Iterable[str] | None = None,
-    date_value=None,
-    headless: bool = True,
-) -> None:
+def scrape(playwright=None, keywords=None, date_value=None, headless: bool = True) -> None:
     if playwright is None:
-        scrape_with_playwright(
-            STATE,
-            search,
-            keywords=keywords,
-            date_value=date_value,
-            headless=headless,
-        )
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as browser_tool:
+            return scrape(browser_tool, keywords, date_value, headless)
+    selected = [
+        keyword
+        for keyword in (config.KEYWORDS if keywords is None else keywords)
+        if keyword and keyword.strip()
+    ]
+    if not selected:
+        print(f"[{STATE}] nenhuma palavra-chave informada")
         return
-    run_for_keywords(
-        playwright,
-        STATE,
-        search,
-        keywords=keywords,
-        date_value=date_value,
-        headless=headless,
-    )
+    day = normalize_date(date_value)
+    browser = playwright.chromium.launch(headless=headless)
+    context = browser.new_context()
+    saved = 0
+    failures: list[str] = []
+    try:
+        page = context.new_page()
+        links = _edition_links(page, day)
+        if not links:
+            print(f"[{STATE}] nenhuma edição publicada em {day}")
+            return
+        for url in links:
+            filename = parse_qs(urlparse(url).query).get("arquivo", ["DODF.pdf"])[0]
+            try:
+                response = context.request.get(url, timeout=120_000)
+                content = response.body()
+                if response.status != 200 or not content.startswith(b"%PDF"):
+                    raise RuntimeError(f"PDF do DODF indisponível (HTTP {response.status})")
+                saved += len(save_matching_pdf(content, STATE, selected, filename, day))
+            except Exception as error:
+                failures.append(f"{filename}: {error}")
+                print(f"[{STATE}] falha em {filename}: {error}")
+    finally:
+        context.close()
+        browser.close()
+    print(f"[{STATE}] {len(links)} edição(ões) consultada(s); {saved} arquivo(s) com ocorrências")
+    if failures:
+        raise RuntimeError(f"{len(failures)} edição(ões) falharam: " + "; ".join(failures))
+
 
 if __name__ == "__main__":
     scrape()

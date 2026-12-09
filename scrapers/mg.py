@@ -107,7 +107,8 @@ def scrape(playwright=None, *, keywords=None, date_value=None, headless=True) ->
         try:
             # No pagina parameter: obtain the entire caderno, not the displayed page.
             document = _payload(get_json(API + "Caderno/ObterArquivoCadernoPorId?" +
-                                         urlencode({"id": identifier}), headers=headers))
+                                         urlencode({"id": identifier}), headers=headers,
+                                         timeout=240))
             if not document or not document.get("arquivoUnico"):
                 raise RuntimeError("não disponibilizou arquivo completo")
             data = _decode_pdf(document["arquivo"])
